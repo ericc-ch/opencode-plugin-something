@@ -1,0 +1,584 @@
+# dbus2ts - Plan Document
+
+## Overview
+
+A TypeScript code generator for DBus interfaces. Generates type-safe TypeScript clients from DBus introspection XML using template-based code generation (no Effect dependency - pure TypeScript with async/await).
+
+This is a single-file script in the `scripts/` directory, not a standalone package.
+
+## Philosophy
+
+- **Simple over complex**: String templates instead of AST manipulation
+- **Zero lock-in**: Pure TypeScript, no framework dependencies
+- **Developer experience**: Full type safety, JSDoc comments, clean APIs
+- **Build-time generation**: Like dbus2js but with TypeScript types
+
+## Architecture
+
+### Dependencies
+
+Add to project's `devDependencies`:
+
+```json
+{
+  "devDependencies": {
+    "fast-xml-parser": "^4.x",
+    "prettier": "^3.x",
+    "yargs": "^17.x"
+  }
+}
+```
+
+### Module Structure
+
+Single file in `scripts/dbus2ts.ts` containing all logic:
+
+```typescript
+// scripts/dbus2ts.ts
+// - Types (DBusInterface, DBusMethod, etc.)
+// - Parser (XML → AST)
+// - Type mapper (DBus signatures → TypeScript)
+// - Templates (code generation)
+// - Generator class
+// - CLI (yargs)
+```
+
+### Data Flow
+
+```
+DBus Introspection XML
+    ↓
+fast-xml-parser (XML → JS object)
+    ↓
+parser.ts (JS object → DBusInterface[])
+    ↓
+type-mapper.ts (Resolve signatures to TS types)
+    ↓
+templates.ts (Generate TypeScript strings)
+    ↓
+Prettier (Format output)
+    ↓
+Write .ts file
+```
+
+## Core Types
+
+```typescript
+// Internal AST representation
+export interface DBusInterface {
+  name: string;
+  methods: DBusMethod[];
+  properties: DBusProperty[];
+  signals: DBusSignal[];
+}
+
+export interface DBusMethod {
+  name: string;
+  args: DBusArg[];
+  returnType?: string;  // DBus signature
+  description?: string; // From XML documentation
+}
+
+export interface DBusArg {
+  name: string;
+  type: string;         // DBus signature (e.g., "s", "a{sv}")
+  direction: "in" | "out";
+  description?: string;
+}
+
+export interface DBusProperty {
+  name: string;
+  type: string;
+  access: "read" | "write" | "readwrite";
+  description?: string;
+}
+
+export interface DBusSignal {
+  name: string;
+  args: DBusArg[];
+  description?: string;
+}
+
+// Generator configuration
+export interface GeneratorConfig {
+  outputPath: string;
+  clientName?: string;      // Class name (default: derived from interface)
+  prettierConfig?: object;  // Optional prettier override
+}
+```
+
+## Parser
+
+Uses `fast-xml-parser` to parse introspection XML:
+
+```typescript
+import { XMLParser } from "fast-xml-parser";
+
+const parser = new XMLParser({
+  ignoreAttributes: false,
+  attributeNamePrefix: "",
+  parseAttributeValue: false,
+});
+
+export function parseDBusIntrospection(xml: string): DBusInterface[] {
+  const parsed = parser.parse(xml);
+  return extractInterfaces(parsed.node);
+}
+
+function extractInterfaces(node: any): DBusInterface[] {
+  const interfaces = Array.isArray(node.interface) 
+    ? node.interface 
+    : [node.interface];
+  
+  return interfaces.map((iface: any) => ({
+    name: iface.name,
+    methods: extractMethods(iface.method),
+    properties: extractProperties(iface.property),
+    signals: extractSignals(iface.signal),
+  }));
+}
+```
+
+## Type Mapper
+
+Maps DBus signatures to TypeScript types:
+
+```typescript
+const typeMap: Record<string, string> = {
+  'y': 'number',      // BYTE
+  'b': 'boolean',     // BOOLEAN
+  'n': 'number',      // INT16
+  'q': 'number',      // UINT16
+  'i': 'number',      // INT32
+  'u': 'number',      // UINT32
+  'x': 'bigint',      // INT64
+  't': 'bigint',      // UINT64
+  'd': 'number',      // DOUBLE
+  's': 'string',      // STRING
+  'o': 'string',      // OBJECT_PATH
+  'g': 'string',      // SIGNATURE
+  'v': 'unknown',     // VARIANT
+};
+
+export function dbusSignatureToType(signature: string): string {
+  // Handle complex signatures:
+  // a{sv} → Record<string, unknown>
+  // as → string[]
+  // (si) → [string, number]
+  
+  if (signature.startsWith('a{')) {
+    // Dict: a{keyTypevalueType}
+    const inner = signature.slice(2, -1);
+    const keyType = typeMap[inner[0]] || 'unknown';
+    const valueType = dbusSignatureToType(inner.slice(1));
+    return `Record<${keyType}, ${valueType}>`;
+  }
+  
+  if (signature.startsWith('a')) {
+    // Array: aType
+    const inner = dbusSignatureToType(signature.slice(1));
+    return `${inner}[]`;
+  }
+  
+  if (signature.startsWith('(') && signature.endsWith(')')) {
+    // Struct: (types...) → tuple
+    const inner = signature.slice(1, -1);
+    const types = parseStructFields(inner).map(dbusSignatureToType);
+    return `[${types.join(', ')}]`;
+  }
+  
+  return typeMap[signature] || 'unknown';
+}
+```
+
+## Templates
+
+String-based templates (inspired by TanStack Router):
+
+```typescript
+export function generateClientTemplate(
+  interfaceName: string,
+  className: string,
+  iface: DBusInterface,
+): string {
+  return `
+// This file was automatically generated by dbus2ts.
+// Do not modify manually.
+
+import * as dbus from "@homebridge/dbus-native";
+
+${generateErrorType()}
+
+${iface.methods.map(generateInputInterface).join('\n')}
+${iface.methods.map(generateOutputInterface).join('\n')}
+
+/**
+ * ${className} - ${interfaceName}
+ */
+export class ${className} {
+  constructor(
+    private bus: dbus.MessageBus,
+    private service: string = "${interfaceName.split('.').slice(0, -1).join('.')}",
+    private objectPath: string = "/org/${interfaceName.replace(/\./g, '/').toLowerCase()}"
+  ) {}
+
+  ${iface.methods.map(generateMethod).join('\n\n  ')}
+
+  ${iface.properties.map(generatePropertyGetter).join('\n\n  ')}
+
+  ${iface.signals.map(generateSignal).join('\n\n  ')}
+}
+`.trim();
+}
+
+function generateMethod(method: DBusMethod): string {
+  const inputParams = method.args
+    .filter(a => a.direction === 'in')
+    .map(a => `${toCamelCase(a.name)}: ${dbusSignatureToType(a.type)}`)
+    .join(', ');
+  
+  const outputType = method.returnType 
+    ? dbusSignatureToType(method.returnType)
+    : 'void';
+
+  const docs = method.description 
+    ? `/**\n * ${method.description}\n */` 
+    : '';
+
+  return `
+${docs}
+async ${toCamelCase(method.name)}(${inputParams}): Promise<${outputType}> {
+  return new Promise((resolve, reject) => {
+    this.bus.invoke(
+      this.service,
+      this.objectPath,
+      "${method.name}",
+      [${method.args.filter(a => a.direction === 'in').map(a => toCamelCase(a.name)).join(', ')}],
+      (err: any, result: any) => {
+        if (err) reject(new DBusError(err.name || 'Unknown', err.message || String(err)));
+        else resolve(${method.returnType ? 'result[0]' : 'undefined'});
+      }
+    );
+  });
+}`;
+}
+
+function generateSignal(signal: DBusSignal): string {
+  return `
+/**
+ * Subscribe to ${signal.name} signal
+ * @param callback - Handler for signal events
+ * @returns Unsubscribe function
+ */
+on${toPascalCase(signal.name)}(
+  callback: (${signal.args.map(a => `${toCamelCase(a.name)}: ${dbusSignatureToType(a.type)}`).join(', ')}) => void
+): () => void {
+  const handler = (msg: any) => callback(${signal.args.map((_, i) => `msg.body[${i}]`).join(', ')});
+  this.bus.signals.on("${signal.name}", handler);
+  return () => this.bus.signals.removeListener("${signal.name}", handler);
+}`;
+}
+```
+
+## Generator
+
+Main orchestrator class:
+
+```typescript
+import * as prettier from "prettier";
+import * as fs from "node:fs/promises";
+
+export class Generator {
+  constructor(private config: GeneratorConfig) {}
+
+  async generate(xmlContent: string): Promise<void> {
+    // 1. Parse XML
+    const interfaces = parseDBusIntrospection(xmlContent);
+    
+    // 2. Generate code for each interface
+    const generatedFiles = interfaces.map(iface => {
+      const className = toPascalCase(iface.name.split('.').pop() || 'Client');
+      const code = generateClientTemplate(iface.name, className, iface);
+      return { interfaceName: iface.name, className, code };
+    });
+
+    // 3. Combine all interfaces
+    const finalCode = generatedFiles.map(f => f.code).join('\n\n');
+    
+    // 4. Format with Prettier
+    const formatted = await prettier.format(finalCode, {
+      parser: "typescript",
+      ...this.config.prettierConfig,
+    });
+
+    // 5. Write output
+    await fs.writeFile(this.config.outputPath, formatted, "utf-8");
+  }
+}
+```
+
+## CLI
+
+Command-line interface using yargs:
+
+```typescript
+import yargs from "yargs";
+import { hideBin } from "yargs/helpers";
+import * as fs from "node:fs/promises";
+
+async function main() {
+  const argv = await yargs(hideBin(process.argv))
+    .scriptName("dbus2ts")
+    .usage("$0 [options]")
+    .option("input", {
+      alias: "i",
+      type: "string",
+      description: "Input XML file path",
+      default: "introspection.xml",
+    })
+    .option("output", {
+      alias: "o",
+      type: "string",
+      description: "Output TypeScript file path",
+      default: "generated-client.ts",
+    })
+    .option("name", {
+      alias: "n",
+      type: "string",
+      description: "Client class name (default: auto-detected from interface)",
+    })
+    .option("service", {
+      type: "string",
+      description: "Default service name",
+    })
+    .option("path", {
+      type: "string",
+      description: "Default object path",
+    })
+    .help()
+    .argv;
+
+  try {
+    const xml = await fs.readFile(argv.input, "utf-8");
+    
+    const generator = new Generator({
+      outputPath: argv.output,
+      clientName: argv.name,
+    });
+    
+    await generator.generate(xml);
+    console.log(`✓ Generated: ${argv.output}`);
+  } catch (error) {
+    console.error("Error:", error);
+    process.exit(1);
+  }
+}
+
+main();
+```
+
+## Usage Examples
+
+### Basic usage
+
+```bash
+# Generate from saved introspection XML
+dbus2ts -i filechooser.xml -o FileChooser.ts
+
+# With custom class name
+dbus2ts -i filechooser.xml -o FileChooser.ts -n MyFileChooser
+
+# With explicit service and path
+dbus2ts -i notification.xml -o Notification.ts \
+       --service org.freedesktop.portal.Desktop \
+       --path /org/freedesktop/portal/desktop
+```
+
+### Programmatic usage
+
+```typescript
+import { Generator } from "dbus2ts";
+import * as fs from "node:fs/promises";
+
+const xml = await fs.readFile("filechooser.xml", "utf-8");
+
+const generator = new Generator({
+  outputPath: "./generated/FileChooser.ts",
+});
+
+await generator.generate(xml);
+```
+
+### Using generated client
+
+```typescript
+import * as dbus from "@homebridge/dbus-native";
+import { FileChooser, DBusError } from "./FileChooser";
+
+const bus = dbus.sessionBus();
+const fileChooser = new FileChooser(
+  bus,
+  "org.freedesktop.portal.Desktop",
+  "/org/freedesktop/portal/desktop"
+);
+
+try {
+  const handle = await fileChooser.openFile({
+    parentWindow: "",
+    title: "Open File",
+    options: { multiple: false }
+  });
+  console.log("Dialog handle:", handle);
+} catch (error) {
+  if (error instanceof DBusError) {
+    console.error("DBus error:", error.code, error.message);
+  }
+}
+
+// Subscribe to signal
+const unsubscribe = fileChooser.onResponse((results) => {
+  console.log("Got response:", results);
+});
+
+// Later: cleanup
+unsubscribe();
+```
+
+## Design Decisions
+
+| Aspect | Decision | Rationale |
+|--------|----------|-------------|
+| **Code generation approach** | String templates | Simpler than AST manipulation, easy to read (inspired by TanStack Router) |
+| **XML parser** | fast-xml-parser | Battle-tested, no need to write custom parser |
+| **Formatting** | Prettier | Don't write formatting logic, let Prettier handle it |
+| **CLI framework** | yargs | Better TypeScript support than commander |
+| **Script location** | `scripts/dbus2ts.ts` | Single file, part of this project |
+| **Export format** | Named exports only | Simpler, more flexible than default exports |
+| **Signal handling** | Callbacks returning unsubscribe function | Simpler than EventEmitter, matches functional patterns |
+| **Type guards** | Skip | dbus-native handles validation, trust the wire format |
+| **JSDoc** | Include if XML has documentation | Easy to implement, helps IDE tooltips |
+| **File structure** | One file per DBus interface | Clean organization, matches real usage |
+| **Framework** | Pure TypeScript | No lock-in, works everywhere |
+
+## Generated Output Example
+
+```typescript
+// FileChooser.ts
+// This file was automatically generated by dbus2ts.
+// Do not modify manually.
+
+import * as dbus from "@homebridge/dbus-native";
+
+/**
+ * Error thrown when DBus method call fails
+ */
+export class DBusError extends Error {
+  constructor(
+    public readonly code: string,
+    message: string
+  ) {
+    super(message);
+  }
+}
+
+/**
+ * Input options for opening a file dialog
+ */
+export interface OpenFileInput {
+  /** Parent window identifier */
+  parentWindow: string;
+  /** Dialog title */
+  title: string;
+  /** Additional options */
+  options?: Record<string, unknown>;
+}
+
+/**
+ * FileChooser - org.freedesktop.portal.FileChooser
+ * Interface for displaying native file chooser dialogs
+ */
+export class FileChooser {
+  constructor(
+    private bus: dbus.MessageBus,
+    private service: string = "org.freedesktop.portal.Desktop",
+    private objectPath: string = "/org/freedesktop/portal/desktop"
+  ) {}
+
+  /**
+   * Open a file dialog
+   * @param input - Dialog configuration
+   * @returns Handle for tracking the dialog
+   */
+  async openFile(input: OpenFileInput): Promise<string> {
+    return new Promise((resolve, reject) => {
+      this.bus.invoke(
+        this.service,
+        this.objectPath,
+        "org.freedesktop.portal.FileChooser",
+        "OpenFile",
+        [input.parentWindow, input.title, input.options],
+        (err: any, result: any) => {
+          if (err) reject(new DBusError(err.name, err.message));
+          else resolve(result[0]);
+        }
+      );
+    });
+  }
+
+  /**
+   * Get the version property
+   */
+  async getVersion(): Promise<number> {
+    return new Promise((resolve, reject) => {
+      this.bus.getProperty(
+        this.service,
+        this.objectPath,
+        "org.freedesktop.portal.FileChooser",
+        "version",
+        (err: any, value: any) => {
+          if (err) reject(new DBusError(err.name, err.message));
+          else resolve(value);
+        }
+      );
+    });
+  }
+
+  /**
+   * Subscribe to file chooser responses
+   * @param callback - Handler for response events
+   * @returns Unsubscribe function
+   */
+  onResponse(
+    callback: (results: Record<string, unknown>) => void
+  ): () => void {
+    const handler = (msg: any) => callback(msg.body[0]);
+    this.bus.signals.on("response", handler);
+    return () => this.bus.signals.removeListener("response", handler);
+  }
+}
+```
+
+## Future Enhancements
+
+Potential features for later versions:
+
+1. **Watch mode** - Regenerate on XML file changes (like TanStack Router's file watching)
+2. **Introspect at runtime** - Fetch XML from live DBus service
+3. **Multiple interfaces per file** - Optional bundling
+4. **Plugin system** - Custom transformations
+5. **Effect adapter** - Optional Effect wrapper (separate package)
+6. **Validation** - Runtime type checking (opt-in)
+7. **Streaming responses** - Better signal handling patterns
+
+## Implementation Checklist
+
+- [ ] Set up project structure and dependencies
+- [ ] Implement XML parser (fast-xml-parser wrapper)
+- [ ] Implement type mapper (DBus signatures → TypeScript)
+- [ ] Create template functions
+- [ ] Build Generator class
+- [ ] Create CLI
+- [ ] Add Prettier formatting
+- [ ] Write tests
+- [ ] Add example usage
+- [ ] Documentation

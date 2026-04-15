@@ -54,14 +54,19 @@
     "@effect/language-service": "^0.85.1",
     "@effect/vitest": "4.0.0-beta.48",
     "@types/node": "24.x.x",
+    "@types/prettier": "^3.0.0",
+    "@types/yargs": "^17.0.35",
     "bumpp": "^11.0.1",
+    "fast-xml-parser": "^4.5.0",
     "oxfmt": "^0.45.0",
     "oxlint": "^1.60.0",
     "oxlint-tsgolint": "^0.21.0",
+    "prettier": "^3.4.2",
     "simple-git-hooks": "^2.13.1",
     "tsdown": "^0.21.8",
     "typescript": "^6.0.2",
-    "vitest": "^4.1.4"
+    "vitest": "^4.1.4",
+    "yargs": "^17.7.2"
   },
   "peerDependencies": {
     "@opencode-ai/plugin": ">=1.4.6",

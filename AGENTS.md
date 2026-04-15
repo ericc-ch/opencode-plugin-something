@@ -2,6 +2,8 @@ Use pnpm as package manager.
 
 Run `pnpm run check` after completing a task.
 
+Node.js can run `.ts` (see `package.json`) files directly (no need for ts-node or tsx or compilation etc).
+
 # References Directory
 
 The `.references/` directory contains shallow clones of important external repositories.
