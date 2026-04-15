@@ -48,7 +48,10 @@ Located at `.opencode/tui.json` (project-local) or global config directory.
 {
   "$schema": "https://opencode.ai/tui.json",
   "theme": "smoke-theme",
-  "plugin": ["@acme/opencode-plugin@1.2.3", ["./plugins/demo.tsx", { "enabled": true, "label": "demo" }]],
+  "plugin": [
+    "@acme/opencode-plugin@1.2.3",
+    ["./plugins/demo.tsx", { "enabled": true, "label": "demo" }]
+  ],
   "plugin_enabled": {
     "acme.demo": false
   },
@@ -1547,7 +1550,11 @@ const Screen = (props: { api: TuiPluginApi; keys: TuiKeybindSet; route: string }
   })
 
   return (
-    <box width={dim().width} height={dim().height} backgroundColor={props.api.theme.current.background}>
+    <box
+      width={dim().width}
+      height={dim().height}
+      backgroundColor={props.api.theme.current.background}
+    >
       <box padding={2} flexDirection="column" gap={1}>
         <text fg={props.api.theme.current.text}>
           <b>Custom Route</b>
