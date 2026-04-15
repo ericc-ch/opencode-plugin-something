@@ -1,32 +1,33 @@
 {
-  "name": "pkg-placeholder",
+  "name": "opencode-plugin-something",
   "version": "0.0.1",
-  "description": "_description_",
+  "description": "OpenCode TUI plugin demo",
   "keywords": [
-    "pkg-placeholder"
+    "opencode",
+    "plugin",
+    "tui"
   ],
-  "homepage": "https://github.com/ericc-ch/pkg-placeholder",
-  "bugs": "https://github.com/ericc-ch/pkg-placeholder/issues",
+  "homepage": "https://github.com/ericc-ch/opencode-plugin-something",
+  "bugs": "https://github.com/ericc-ch/opencode-plugin-something/issues",
   "author": {
     "name": "Erick Christian",
     "email": "erickchristian48@gmail.com"
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/ericc-ch/pkg-placeholder.git"
-  },
-  "bin": {
-    "pkg-placeholder": "./dist/cli.mjs"
+    "url": "https://github.com/ericc-ch/opencode-plugin-something.git"
   },
   "files": [
-    "dist",
-    "src"
+    "dist"
   ],
   "type": "module",
   "exports": {
     ".": {
-      "types": "./dist/main.d.ts",
+      "types": "./dist/main.d.mts",
       "default": "./dist/main.mjs"
+    },
+    "./tui": {
+      "import": "./dist/tui.mjs"
     }
   },
   "publishConfig": {
@@ -45,22 +46,28 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@effect/platform-node": "^4.0.0-beta.43",
-    "effect": "^4.0.0-beta.43"
+    "@effect/platform-node": "4.0.0-beta.48",
+    "@homebridge/dbus-native": "^0.7.4",
+    "effect": "4.0.0-beta.48"
   },
   "devDependencies": {
-    "@effect/language-service": "^0.84.3",
-    "@effect/vitest": "^4.0.0-beta.43",
+    "@effect/language-service": "^0.85.1",
+    "@effect/vitest": "4.0.0-beta.48",
     "@types/node": "24.x.x",
     "bumpp": "^11.0.1",
-    "oxfmt": "^0.43.0",
-    "oxlint": "^1.58.0",
-    "oxlint-tsgolint": "^0.19.0",
-    "prettier": "^3.8.1",
+    "oxfmt": "^0.45.0",
+    "oxlint": "^1.60.0",
+    "oxlint-tsgolint": "^0.21.0",
     "simple-git-hooks": "^2.13.1",
-    "tsdown": "^0.21.7",
+    "tsdown": "^0.21.8",
     "typescript": "^6.0.2",
-    "vitest": "^4.1.2"
+    "vitest": "^4.1.4"
+  },
+  "peerDependencies": {
+    "@opencode-ai/plugin": ">=1.4.6",
+    "@opentui/core": ">=0.1.99",
+    "@opentui/solid": ">=0.1.99",
+    "solid-js": ">=1.9.11"
   },
   "simple-git-hooks": {
     "pre-commit": "pnpm run format",

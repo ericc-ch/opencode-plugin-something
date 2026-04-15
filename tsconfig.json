@@ -5,6 +5,8 @@
     "target": "ESNext",
     "lib": ["ESNext"],
     "module": "NodeNext",
+    "jsx": "preserve",
+    "jsxImportSource": "@opentui/solid",
     // allowJs conflicts with isolatedDeclarations
     // "allowJs": false,
 

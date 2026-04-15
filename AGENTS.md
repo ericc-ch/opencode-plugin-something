@@ -1,12 +1,17 @@
-# Package Manager
+Use pnpm as package manager.
 
-Uses pnpm.
+Run `pnpm run check` after completing a task.
 
-# Post-Work Checklist
+# References Directory
 
-Run `pnpm run check` after completing any work.
+The `.references/` directory contains shallow clones of important external repositories.
+Never make any changes in this directory, it is ignored by git and meant as reference only.
 
-# Effect v4 Documentation
+Prefer exploring and reading this directory over searching for documentation. Think of it as the source of truth.
 
-Clone https://github.com/Effect-TS/effect-smol to /tmp (shallow), then read from there.
-Deep dive: open linked files in migration/ and ai-docs/src/, read \*.ts examples, check migration guides.
+Available references:
+
+- opencode - OpenCode
+- opentui - OpenTUI
+- dbus-native - Homebridge's fork of dbus-native
+- effect-smol - Effect v4
