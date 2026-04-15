@@ -53,7 +53,7 @@ else
 fi
 
 echo ""
-echo "✅ All reference repositories are up to date!"
+echo "All reference repositories are up to date!"
 echo ""
 echo "Repositories:"
 ls -1 "$REFERENCES_DIR"
