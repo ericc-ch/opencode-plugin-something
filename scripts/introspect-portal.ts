@@ -73,12 +73,12 @@ async function main(): Promise<void> {
       introspectInterface(bus)
         .then(() => {
           console.log("Done!")
-          bus.connection.end()
+          bus.connection.stream.end()
           resolve()
         })
-        .catch((err) => {
+        .catch((err: unknown) => {
           console.error("Error:", err)
-          bus.connection.end()
+          bus.connection.stream.end()
           reject(err)
         })
     })

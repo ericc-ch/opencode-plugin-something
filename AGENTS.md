@@ -13,7 +13,7 @@ Prefer exploring and reading this directory over searching for documentation. Th
 
 Available references:
 
-- opencode - OpenCode
-- opentui - OpenTUI
-- dbus-native - Homebridge's fork of dbus-native
-- effect-smol - Effect v4
+- opencode - OpenCode (anomalyco/opencode)
+- opentui - OpenTUI (anomalyco/opentui)
+- dbus-native - Homebridge's fork of dbus-native (homebridge/dbus-native)
+- effect-smol - Effect v4 (Effect-TS/effect-smol)

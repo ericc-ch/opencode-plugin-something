@@ -99,7 +99,7 @@ export function parseDBusIntrospection(xml: string): DBusInterface[] {
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-function extractMethods(rawMethods: any[] | any | undefined): DBusMethod[] {
+function extractMethods(rawMethods: any): DBusMethod[] {
   if (!rawMethods) return []
   const methods = Array.isArray(rawMethods) ? rawMethods : [rawMethods]
 
@@ -117,7 +117,7 @@ function extractMethods(rawMethods: any[] | any | undefined): DBusMethod[] {
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-function extractProperties(rawProperties: any[] | any | undefined): DBusProperty[] {
+function extractProperties(rawProperties: any): DBusProperty[] {
   if (!rawProperties) return []
   const properties = Array.isArray(rawProperties) ? rawProperties : [rawProperties]
 
@@ -131,7 +131,7 @@ function extractProperties(rawProperties: any[] | any | undefined): DBusProperty
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-function extractSignals(rawSignals: any[] | any | undefined): DBusSignal[] {
+function extractSignals(rawSignals: any): DBusSignal[] {
   if (!rawSignals) return []
   const signals = Array.isArray(rawSignals) ? rawSignals : [rawSignals]
 
@@ -146,7 +146,7 @@ function extractSignals(rawSignals: any[] | any | undefined): DBusSignal[] {
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-function extractArgs(rawArgs: any[] | any | undefined): DBusArg[] {
+function extractArgs(rawArgs: any): DBusArg[] {
   if (!rawArgs) return []
   const args = Array.isArray(rawArgs) ? rawArgs : [rawArgs]
 

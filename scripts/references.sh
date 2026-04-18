@@ -34,13 +34,13 @@ else
   cd opentui && git pull && cd ..
 fi
 
-# Clone or update Homebridge dbus-native
-if [ ! -d "homebridge-dbus-native" ]; then
+# Clone or update Homebridge dbus-native (cloned as dbus-native)
+if [ ! -d "dbus-native" ]; then
   echo "Cloning Homebridge dbus-native..."
-  git clone --depth 1 https://github.com/homebridge/dbus-native.git
+  git clone --depth 1 https://github.com/homebridge/dbus-native.git dbus-native
 else
-  echo "Pulling Homebridge dbus-native updates..."
-  cd homebridge-dbus-native && git pull && cd ..
+  echo "Pulling dbus-native updates..."
+  cd dbus-native && git pull && cd ..
 fi
 
 # Clone or update Effect v4 (effect-smol)
