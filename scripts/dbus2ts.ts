@@ -9,12 +9,12 @@ import yargs from "yargs"
 import { hideBin } from "yargs/helpers"
 import * as fs from "node:fs/promises"
 import * as path from "node:path"
+import { fileURLToPath } from "node:url"
 
-// =============================================================================
+// -----------------------------------------------------------------------------
 // Types
-// =============================================================================
+// -----------------------------------------------------------------------------
 
-/** Internal AST representation of a DBus interface */
 export interface DBusInterface {
   name: string
   methods: DBusMethod[]
@@ -23,16 +23,13 @@ export interface DBusInterface {
   description?: string
 }
 
-/** DBus method with input and output arguments */
 export interface DBusMethod {
   name: string
-  args: DBusArg[]
   inArgs: DBusArg[]
   outArgs: DBusArg[]
   description?: string
 }
 
-/** DBus method/property/signal argument */
 export interface DBusArg {
   name: string
   type: string
@@ -40,7 +37,6 @@ export interface DBusArg {
   description?: string
 }
 
-/** DBus property with access control */
 export interface DBusProperty {
   name: string
   type: string
@@ -48,24 +44,22 @@ export interface DBusProperty {
   description?: string
 }
 
-/** DBus signal definition */
 export interface DBusSignal {
   name: string
   args: DBusArg[]
   description?: string
 }
 
-/** Generator configuration options */
 export interface GeneratorConfig {
   outputPath: string
-  clientName?: string | undefined
-  service?: string | undefined
-  objectPath?: string | undefined
+  clientName?: string
+  service?: string
+  objectPath?: string
 }
 
-// =============================================================================
+// -----------------------------------------------------------------------------
 // Parser
-// =============================================================================
+// -----------------------------------------------------------------------------
 
 const xmlParser = new XMLParser({
   ignoreAttributes: false,
@@ -73,7 +67,12 @@ const xmlParser = new XMLParser({
   parseAttributeValue: false,
 })
 
-/** Parse DBus introspection XML into structured interfaces */
+/** Normalize fast-xml-parser output: one element or an array → always an array */
+function asArray<T>(x: T | T[] | undefined): T[] {
+  if (x === undefined) return []
+  return Array.isArray(x) ? x : [x]
+}
+
 export function parseDBusIntrospection(xml: string): DBusInterface[] {
   const parsed = xmlParser.parse(xml)
 
@@ -82,96 +81,92 @@ export function parseDBusIntrospection(xml: string): DBusInterface[] {
   }
 
   const node = parsed.node
-  const rawInterfaces = Array.isArray(node.interface)
-    ? node.interface
-    : node.interface
-      ? [node.interface]
-      : []
+  return asArray(node.interface).map((iface: Record<string, unknown>) => {
+    const methods = asArray(iface.method as object | object[]).map((method) => {
+      const args = extractArgs((method as { arg?: unknown }).arg)
+      const m = method as { name: string; description?: string; doc?: unknown }
+      const desc = m.description || extractDocstring(m.doc)
+      const dm: DBusMethod = {
+        name: m.name,
+        inArgs: args.filter((a) => a.direction === "in"),
+        outArgs: args.filter((a) => a.direction === "out"),
+      }
+      if (desc !== undefined) dm.description = desc
+      return dm
+    })
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  return rawInterfaces.map((iface: any) => ({
-    name: iface.name,
-    methods: extractMethods(iface.method),
-    properties: extractProperties(iface.property),
-    signals: extractSignals(iface.signal),
-    description: iface.description || extractDocstring(iface.doc),
-  }))
-}
-
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-function extractMethods(rawMethods: any): DBusMethod[] {
-  if (!rawMethods) return []
-  const methods = Array.isArray(rawMethods) ? rawMethods : [rawMethods]
-
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  return methods.map((method: any) => {
-    const args = extractArgs(method.arg)
-    return {
-      name: method.name,
-      args,
-      inArgs: args.filter((a) => a.direction === "in"),
-      outArgs: args.filter((a) => a.direction === "out"),
-      description: method.description || extractDocstring(method.doc),
+    const ifaceDesc = (iface.description as string | undefined) || extractDocstring(iface.doc)
+    const di: DBusInterface = {
+      name: iface.name as string,
+      methods,
+      properties: extractProperties(iface.property),
+      signals: extractSignals(iface.signal),
     }
+    if (ifaceDesc !== undefined) di.description = ifaceDesc
+    return di
   })
 }
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-function extractProperties(rawProperties: any): DBusProperty[] {
-  if (!rawProperties) return []
-  const properties = Array.isArray(rawProperties) ? rawProperties : [rawProperties]
-
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  return properties.map((prop: any) => ({
-    name: prop.name,
-    type: prop.type,
-    access: (prop.access as DBusProperty["access"]) || "read",
-    description: prop.description || extractDocstring(prop.doc),
-  }))
+function extractProperties(raw: unknown): DBusProperty[] {
+  return asArray(raw as object | object[]).map((prop) => {
+    const p = prop as { name: string; type: string; access?: string; description?: string; doc?: unknown }
+    const desc = p.description || extractDocstring(p.doc)
+    const dp: DBusProperty = {
+      name: p.name,
+      type: p.type,
+      access: (p.access as DBusProperty["access"]) || "read",
+    }
+    if (desc !== undefined) dp.description = desc
+    return dp
+  })
 }
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-function extractSignals(rawSignals: any): DBusSignal[] {
-  if (!rawSignals) return []
-  const signals = Array.isArray(rawSignals) ? rawSignals : [rawSignals]
-
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  return signals.map((signal: any) => ({
-    name: signal.name,
-    args: extractArgs(signal.arg).map((arg) =>
-      Object.assign(arg, { direction: undefined as "in" | "out" | undefined }),
-    ),
-    description: signal.description || extractDocstring(signal.doc),
-  }))
+function extractSignals(raw: unknown): DBusSignal[] {
+  return asArray(raw as object | object[]).map((signal) => {
+    const s = signal as { name: string; arg?: unknown; description?: string; doc?: unknown }
+    const desc = s.description || extractDocstring(s.doc)
+    const args = extractArgs(s.arg).map((a) => {
+      const sa: DBusArg = {
+        name: a.name,
+        type: a.type,
+        direction: undefined,
+      }
+      if (a.description !== undefined) sa.description = a.description
+      return sa
+    })
+    const ds: DBusSignal = { name: s.name, args }
+    if (desc !== undefined) ds.description = desc
+    return ds
+  })
 }
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-function extractArgs(rawArgs: any): DBusArg[] {
-  if (!rawArgs) return []
-  const args = Array.isArray(rawArgs) ? rawArgs : [rawArgs]
-
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  return args.map((arg: any, index: number) => ({
-    name: arg.name || `arg${index}`,
-    type: arg.type,
-    direction: arg.direction as "in" | "out" | undefined,
-    description: arg.description || extractDocstring(arg.doc),
-  }))
+function extractArgs(rawArgs: unknown): DBusArg[] {
+  return asArray(rawArgs as object | object[]).map((arg, index) => {
+    const a = arg as { name?: string; type: string; direction?: string; description?: string; doc?: unknown }
+    const desc = a.description || extractDocstring(a.doc)
+    const da: DBusArg = {
+      name: a.name || `arg${index}`,
+      type: a.type,
+      direction: a.direction as "in" | "out" | undefined,
+    }
+    if (desc !== undefined) da.description = desc
+    return da
+  })
 }
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-function extractDocstring(doc: any): string | undefined {
+function extractDocstring(doc: unknown): string | undefined {
   if (!doc) return undefined
   if (typeof doc === "string") return doc
-  if (doc["#text"]) return doc["#text"]
+  if (typeof doc === "object" && doc !== null && "#text" in doc) {
+    return String((doc as { "#text": string })["#text"])
+  }
   return undefined
 }
 
-// =============================================================================
-// Type Mapper
-// =============================================================================
+// -----------------------------------------------------------------------------
+// Type mapper (DBus signature → TypeScript)
+// -----------------------------------------------------------------------------
 
-/** Basic DBus type to TypeScript type mapping */
 const baseTypeMap: Record<string, string> = {
   y: "number",
   b: "boolean",
@@ -189,18 +184,13 @@ const baseTypeMap: Record<string, string> = {
   h: "number",
 }
 
-/**
- * Parse a DBus signature and convert it to a TypeScript type.
- */
 export function dbusSignatureToType(signature: string): string {
   if (!signature) return "void"
 
   let pos = 0
 
   function parseType(): string {
-    if (pos >= signature.length) {
-      return "unknown"
-    }
+    if (pos >= signature.length) return "unknown"
 
     const char = signature[pos++]
 
@@ -213,19 +203,11 @@ export function dbusSignatureToType(signature: string): string {
         pos++
         const keyType = parseType()
         const valueType = parseType()
-
-        if (pos < signature.length && signature[pos] === "}") {
-          pos++
-        }
-
-        if (keyType === "string") {
-          return `Record<string, ${valueType}>`
-        }
+        if (pos < signature.length && signature[pos] === "}") pos++
+        if (keyType === "string") return `Record<string, ${valueType}>`
         return `Map<${keyType}, ${valueType}>`
       }
-
-      const inner = parseType()
-      return `${inner}[]`
+      return `${parseType()}[]`
     }
 
     if (char === "(") {
@@ -233,11 +215,7 @@ export function dbusSignatureToType(signature: string): string {
       while (pos < signature.length && signature[pos] !== ")") {
         types.push(parseType())
       }
-
-      if (pos < signature.length && signature[pos] === ")") {
-        pos++
-      }
-
+      if (pos < signature.length && signature[pos] === ")") pos++
       return `[${types.join(", ")}]`
     }
 
@@ -247,55 +225,49 @@ export function dbusSignatureToType(signature: string): string {
   return parseType()
 }
 
-/** Generate a TS interface name from a method name */
-export function generateInputInterfaceName(methodName: string): string {
-  return `${toPascalCase(methodName)}Input`
+function ifaceNameForMethod(methodName: string, kind: "Input" | "Output"): string {
+  return `${toPascalCase(methodName)}${kind}`
 }
 
-export function generateOutputInterfaceName(methodName: string): string {
-  return `${toPascalCase(methodName)}Output`
-}
+// -----------------------------------------------------------------------------
+// Code generation
+// -----------------------------------------------------------------------------
 
-// =============================================================================
-// Templates
-// =============================================================================
-
-interface ClientTemplateOptions {
+export interface ClientTemplateOptions {
   interfaceName: string
   className: string
   iface: DBusInterface
-  defaultService?: string | undefined
-  defaultObjectPath?: string | undefined
+  defaultService?: string
+  defaultObjectPath?: string
 }
 
-/**
- * Generate the complete TypeScript client code for an interface
- */
-export function generateClientTemplate(options: ClientTemplateOptions): string {
-  const { interfaceName, className, iface, defaultService, defaultObjectPath } = options
+export function generateClientTemplate(o: ClientTemplateOptions): string {
+  const { interfaceName, className, iface, defaultService, defaultObjectPath } = o
   const methodInterfaces = iface.methods
     .map((method) => {
-      const hasMultipleInArgs = method.inArgs.length > 1
-      const hasMultipleOutArgs = method.outArgs.length > 1
-
-      let interfaces = ""
-
-      if (hasMultipleInArgs) {
-        interfaces += generateInputInterface(method)
+      let out = ""
+      if (method.inArgs.length > 1) {
+        out += argStructInterface({
+          method,
+          kind: "Input",
+          title: "Input parameters",
+          args: method.inArgs,
+        })
       }
-
-      if (hasMultipleOutArgs) {
-        interfaces += generateOutputInterface(method)
+      if (method.outArgs.length > 1) {
+        out += argStructInterface({
+          method,
+          kind: "Output",
+          title: "Output values",
+          args: method.outArgs,
+        })
       }
-
-      return interfaces
+      return out
     })
     .join("\n")
 
   const methods = iface.methods.map((m) => generateMethod(m, interfaceName)).join("\n\n  ")
-  const properties = iface.properties
-    .map((p) => generatePropertyMethods(p, interfaceName))
-    .join("\n\n  ")
+  const properties = iface.properties.map((p) => generateProperty(p, interfaceName)).join("\n\n  ")
   const signals = iface.signals.map((s) => generateSignal(s, interfaceName)).join("\n\n  ")
 
   const service = defaultService || `"${interfaceName.split(".").slice(0, -1).join(".")}"`
@@ -313,7 +285,15 @@ export function generateClientTemplate(options: ClientTemplateOptions): string {
 
 import * as dbus from "@homebridge/dbus-native";
 
-${generateErrorType()}
+export class DBusError extends Error {
+  constructor(
+    public readonly code: string,
+    message: string
+  ) {
+    super(message);
+    this.name = "DBusError";
+  }
+}
 
 ${methodInterfaces}
 
@@ -332,69 +312,39 @@ ${docs}export class ${className} {
 }`
 }
 
-function generateErrorType(): string {
-  return `export class DBusError extends Error {
-  constructor(
-    public readonly code: string,
-    message: string
-  ) {
-    super(message);
-    this.name = "DBusError";
-  }
-}`
-}
-
-function generateInputInterface(method: DBusMethod): string {
-  const name = generateInputInterfaceName(method.name)
-  const properties = method.inArgs
+function argStructInterface(o: {
+  method: DBusMethod
+  kind: "Input" | "Output"
+  title: string
+  args: DBusArg[]
+}): string {
+  const { method, kind, title, args } = o
+  const name = ifaceNameForMethod(method.name, kind)
+  const fields = args
     .map((arg) => {
       const optional = arg.name.startsWith("arg") ? "?" : ""
-      const docs = arg.description ? `  /** ${arg.description} */\n` : ""
-      return `${docs}  ${toCamelCase(arg.name)}${optional}: ${dbusSignatureToType(arg.type)};`
+      const fieldDocs = arg.description ? `  /** ${arg.description} */\n` : ""
+      return `${fieldDocs}  ${toCamelCase(arg.name)}${optional}: ${dbusSignatureToType(arg.type)};`
     })
     .join("\n")
 
-  const docs = method.description
+  const header = method.description
     ? `/**
- * Input parameters for ${method.name}
+ * ${title} for ${method.name}
  * ${method.description}
  */
 `
     : ""
 
-  return `${docs}export interface ${name} {
-${properties}
-}
-`
-}
-
-function generateOutputInterface(method: DBusMethod): string {
-  const name = generateOutputInterfaceName(method.name)
-  const properties = method.outArgs
-    .map((arg) => {
-      const optional = arg.name.startsWith("arg") ? "?" : ""
-      const docs = arg.description ? `  /** ${arg.description} */\n` : ""
-      return `${docs}  ${toCamelCase(arg.name)}${optional}: ${dbusSignatureToType(arg.type)};`
-    })
-    .join("\n")
-
-  const docs = method.description
-    ? `/**
- * Output values from ${method.name}
- * ${method.description}
- */
-`
-    : ""
-
-  return `${docs}export interface ${name} {
-${properties}
+  return `${header}export interface ${name} {
+${fields}
 }
 `
 }
 
 function generateMethod(method: DBusMethod, interfaceName: string): string {
-  const hasMultipleInArgs = method.inArgs.length > 1
-  const hasMultipleOutArgs = method.outArgs.length > 1
+  const multiIn = method.inArgs.length > 1
+  const multiOut = method.outArgs.length > 1
 
   let inputParams: string
   let invokeArgs: string
@@ -402,21 +352,15 @@ function generateMethod(method: DBusMethod, interfaceName: string): string {
   if (method.inArgs.length === 0) {
     inputParams = ""
     invokeArgs = "[]"
-  } else if (hasMultipleInArgs) {
-    const interfaceName = generateInputInterfaceName(method.name)
-    inputParams = `input: ${interfaceName}`
+  } else if (multiIn) {
+    inputParams = `input: ${ifaceNameForMethod(method.name, "Input")}`
     invokeArgs = `[${method.inArgs.map((a) => `input.${toCamelCase(a.name)}`).join(", ")}]`
   } else {
-    const arg = method.inArgs[0]
-    if (!arg) {
-      inputParams = ""
-      invokeArgs = "[]"
-    } else {
-      const paramName = toCamelCase(arg.name)
-      const optional = arg.name.startsWith("arg") ? "?" : ""
-      inputParams = `${paramName}${optional}: ${dbusSignatureToType(arg.type)}`
-      invokeArgs = `[${paramName}]`
-    }
+    const arg = method.inArgs[0]!
+    const paramName = toCamelCase(arg.name)
+    const optional = arg.name.startsWith("arg") ? "?" : ""
+    inputParams = `${paramName}${optional}: ${dbusSignatureToType(arg.type)}`
+    invokeArgs = `[${paramName}]`
   }
 
   let returnType: string
@@ -425,21 +369,14 @@ function generateMethod(method: DBusMethod, interfaceName: string): string {
   if (method.outArgs.length === 0) {
     returnType = "void"
     resolveValue = "undefined"
-  } else if (hasMultipleOutArgs) {
-    const interfaceName = generateOutputInterfaceName(method.name)
-    returnType = interfaceName
+  } else if (multiOut) {
+    returnType = ifaceNameForMethod(method.name, "Output")
     resolveValue = `{
           ${method.outArgs.map((a, i) => `${toCamelCase(a.name)}: result[${i}]`).join(",\n          ")}
         }`
   } else {
-    const outArg = method.outArgs[0]
-    if (!outArg) {
-      returnType = "void"
-      resolveValue = "undefined"
-    } else {
-      returnType = dbusSignatureToType(outArg.type)
-      resolveValue = "result[0]"
-    }
+    returnType = dbusSignatureToType(method.outArgs[0]!.type)
+    resolveValue = "result[0]"
   }
 
   const signature = method.inArgs.map((a) => a.type).join("")
@@ -474,15 +411,12 @@ function generateMethod(method: DBusMethod, interfaceName: string): string {
   }`
 }
 
-function generatePropertyMethods(property: DBusProperty, interfaceName: string): string {
-  const getter = generatePropertyGetter(property, interfaceName)
+function generateProperty(property: DBusProperty, interfaceName: string): string {
+  const getter = property.access !== "write" ? generatePropertyGetter(property, interfaceName) : ""
+  const setter = property.access !== "read" ? generatePropertySetter(property, interfaceName) : ""
 
-  if (property.access === "readwrite") {
-    const setter = generatePropertySetter(property, interfaceName)
-    return `${getter}\n\n  ${setter}`
-  }
-
-  return getter
+  if (getter && setter) return `${getter}\n\n  ${setter}`
+  return getter || setter
 }
 
 function generatePropertyGetter(property: DBusProperty, interfaceName: string): string {
@@ -594,76 +528,55 @@ function generateSignal(signal: DBusSignal, interfaceName: string): string {
   }`
 }
 
-// =============================================================================
-// Utilities
-// =============================================================================
-
-/** Convert string to camelCase */
 function toCamelCase(str: string): string {
   return str
     .replace(/[-_.]+(.)?/g, (_, c) => (c ? c.toUpperCase() : ""))
     .replace(/^[A-Z]/, (c) => c.toLowerCase())
 }
 
-/** Convert string to PascalCase */
 function toPascalCase(str: string): string {
   const camel = toCamelCase(str)
   return camel.charAt(0).toUpperCase() + camel.slice(1)
 }
 
-/** Generate class name from interface name */
 function generateClassName(interfaceName: string): string {
-  const parts = interfaceName.split(".")
-  const lastPart = parts[parts.length - 1]
+  const lastPart = interfaceName.split(".").pop()
   return toPascalCase(lastPart || "Client")
 }
 
-// =============================================================================
-// Generator
-// =============================================================================
+export async function generateDBusClient(xmlContent: string, config: GeneratorConfig): Promise<void> {
+  const interfaces = parseDBusIntrospection(xmlContent)
 
-export class Generator {
-  private config: GeneratorConfig
-
-  constructor(config: GeneratorConfig) {
-    this.config = config
+  if (interfaces.length === 0) {
+    throw new Error("No interfaces found in XML")
   }
 
-  async generate(xmlContent: string): Promise<void> {
-    const interfaces = parseDBusIntrospection(xmlContent)
+  if (interfaces.length > 1 && config.clientName) {
+    throw new Error(
+      'Option "name" applies to a single interface; omit it when the XML defines multiple interfaces (class names are derived per interface).',
+    )
+  }
 
-    if (interfaces.length === 0) {
-      throw new Error("No interfaces found in XML")
-    }
-
-    const generatedFiles = interfaces.map((iface) => {
-      const className = this.config.clientName || generateClassName(iface.name)
-      const code = generateClientTemplate({
+  const finalCode = interfaces
+    .map((iface) => {
+      const className = config.clientName || generateClassName(iface.name)
+      return generateClientTemplate({
         interfaceName: iface.name,
         className,
         iface,
-        defaultService: this.config.service,
-        defaultObjectPath: this.config.objectPath,
+        ...(config.service !== undefined ? { defaultService: config.service } : {}),
+        ...(config.objectPath !== undefined ? { defaultObjectPath: config.objectPath } : {}),
       })
-      return { interfaceName: iface.name, className, code }
     })
+    .join("\n\n")
 
-    const finalCode = generatedFiles.map((f) => f.code).join("\n\n")
-
-    const outputDir = path.dirname(this.config.outputPath)
-    try {
-      await fs.mkdir(outputDir, { recursive: true })
-    } catch {
-      // Directory might already exist
-    }
-
-    await fs.writeFile(this.config.outputPath, finalCode, "utf-8")
-  }
+  await fs.mkdir(path.dirname(config.outputPath), { recursive: true })
+  await fs.writeFile(config.outputPath, finalCode, "utf-8")
 }
 
-// =============================================================================
+// -----------------------------------------------------------------------------
 // CLI
-// =============================================================================
+// -----------------------------------------------------------------------------
 
 async function main() {
   const argv = await yargs(hideBin(process.argv))
@@ -684,7 +597,7 @@ async function main() {
     .option("name", {
       alias: "n",
       type: "string",
-      description: "Client class name (default: auto-detected from interface)",
+      description: "Client class name (single-interface XML only; default: from interface name)",
     })
     .option("service", {
       type: "string",
@@ -701,15 +614,12 @@ async function main() {
 
   try {
     const xml = await fs.readFile(argv.input, "utf-8")
-
-    const generator = new Generator({
+    await generateDBusClient(xml, {
       outputPath: argv.output,
-      clientName: argv.name,
-      service: argv.service,
-      objectPath: argv.path,
+      ...(argv.name !== undefined ? { clientName: argv.name } : {}),
+      ...(argv.service !== undefined ? { service: argv.service } : {}),
+      ...(argv.path !== undefined ? { objectPath: argv.path } : {}),
     })
-
-    await generator.generate(xml)
     console.log(`Generated: ${argv.output}`)
   } catch (error) {
     console.error("Error:", error instanceof Error ? error.message : error)
@@ -717,8 +627,7 @@ async function main() {
   }
 }
 
-// Run CLI if this file is executed directly
-const isMain = import.meta.url === `file://${process.argv[1]}`
+const isMain = process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])
 if (isMain) {
   void main()
 }
